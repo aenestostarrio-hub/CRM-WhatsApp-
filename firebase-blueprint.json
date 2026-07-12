@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "Contact": {
+      "title": "Contact",
+      "description": "WhatsApp contact in the CRM",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Display name of the contact" },
+        "phone": { "type": "string", "description": "Phone number in international format" },
+        "status": { "type": "string", "enum": ["Prospect", "Panier abandonné", "Client VIP", "Commande à traiter"], "description": "CRM client status" },
+        "last_message": { "type": "string", "description": "Snippet of the last text or media message" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Timestamp of last interaction" },
+        "notes": { "type": "string", "description": "Internal CRM agent notes for this customer" },
+        "ai_active": { "type": "boolean", "description": "Whether the AI assistant is automatically handling incoming messages" },
+        "order_data": {
+          "type": "object",
+          "description": "Information about the client order extracted by the AI",
+          "properties": {
+            "client_nom": { "type": "string", "description": "Extracted client name" },
+            "client_numero": { "type": "string", "description": "Extracted client phone number" },
+            "quartier_ville": { "type": "string", "description": "Extracted delivery neighborhood/city" },
+            "complete": { "type": "boolean", "description": "Whether all delivery information is captured" }
+          }
+        }
+      },
+      "required": ["name", "phone", "status", "updated_at"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "WhatsApp message in a conversation",
+      "type": "object",
+      "properties": {
+        "direction": { "type": "string", "enum": ["incoming", "outgoing"], "description": "Whether message was incoming or outgoing" },
+        "type": { "type": "string", "enum": ["text", "audio"], "description": "Message type" },
+        "body": { "type": "string", "description": "Content of the message" },
+        "media_url": { "type": "string", "description": "Optional URL to media file like audio" },
+        "timestamp": { "type": "string", "format": "date-time", "description": "Timestamp when message was sent or received" }
+      },
+      "required": ["direction", "type", "body", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/contacts/{phone}": {
+      "schema": "Contact",
+      "description": "WhatsApp contact CRM collection"
+    },
+    "/contacts/{phone}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "WhatsApp messages sub-collection for a contact"
+    }
+  }
+}

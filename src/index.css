@@ -1,0 +1,54 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+/* Custom styles for WhatsApp Web resemblance */
+body {
+  font-family: var(--font-sans);
+  background-color: #f0f2f5;
+  color: #111b21;
+}
+
+/* Custom scrollbar to look like WhatsApp Web */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(11, 20, 26, 0.2);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(11, 20, 26, 0.3);
+}
+
+/* Animations and glass effects */
+.whatsapp-green-bubble {
+  background-color: rgba(217, 253, 211, 0.85);
+  backdrop-filter: blur(4px);
+  color: #111b21;
+  border: 1px solid rgba(217, 253, 211, 0.4);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+}
+
+.whatsapp-gray-bubble {
+  background-color: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(4px);
+  color: #1f2937;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+}
+
+/* Custom chat layout background pattern */
+.chat-bg {
+  background-color: #efeae2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80' viewBox='0 0 80 80'%3E%3Cg fill='%23e5ddd5' fill-opacity='0.5'%3E%3Cpath d='M10 20h20v2H10zm0 4h10v2H10zm0 8h30v2H10zm40-12h20v2H50zm0 4h10v2H50zm0 8h15v2H50z'/%3E%3C/g%3E%3C/svg%3E");
+}

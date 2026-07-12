@@ -1,0 +1,395 @@
+import express from "express";
+import path from "path";
+import dotenv from "dotenv";
+import { createServer as createViteServer } from "vite";
+import { GoogleGenAI, Type } from "@google/genai";
+import { initializeApp } from "firebase/app";
+import { getFirestore, doc, getDoc, setDoc, collection, addDoc, getDocs, query, orderBy, limit } from "firebase/firestore";
+import firebaseConfig from "./firebase-applet-config.json";
+
+dotenv.config();
+
+// Initialize Firebase client on the server side
+const firebaseApp = initializeApp(firebaseConfig);
+const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+
+// Business Knowledge Base for the AI Assistant
+const KNOWLEDGE_BASE = {
+  store_name: "WhatsApp CRM Bio-Elegance",
+  products: [
+    { name: "Pack Sérénité (Thé Bio & Huiles Essentielles)", price: "15000 FCFA", description: "Un pack complet pour la relaxation, le calme et le bien-être au quotidien." },
+    { name: "Crème Hydratante Éclat Shea", price: "8000 FCFA", description: "À base de beurre de karité pur pour nourrir intensément et hydrater votre peau." },
+    { name: "Café Robusta Premium (Grains/Moulu, 500g)", price: "5000 FCFA", description: "Café de haute qualité sélectionné d'Afrique de l'Ouest, torréfaction artisanale." }
+  ],
+  delivery_zones: [
+    { zone: "Cotonou", price: "1000 FCFA", delay: "Livraison le jour même" },
+    { zone: "Calavi", price: "1500 FCFA", delay: "Livraison sous 24h" },
+    { zone: "Porto-Novo", price: "2500 FCFA", delay: "Livraison sous 48h" }
+  ],
+  working_hours: "Lundi au Samedi : 8h00 - 19h00 (Fermé le Dimanche)",
+  contact_info: "WhatsApp Support: +229 01 00 00 00 00, Email: contact@crm-whatsapp.bj"
+};
+
+// Verbatim System Instructions requested by the user
+const systemInstruction = `Tu es l'assistant de vente officiel de notre CRM WhatsApp Bio-Elegance.
+Voici notre base de connaissances pour répondre aux questions des clients sur nos produits, prix, zones de livraison et horaires de fonctionnement :
+${JSON.stringify(KNOWLEDGE_BASE, null, 2)}
+
+Règles de commande et de capture des informations de livraison :
+Dès qu'un client montre l'intention de commander un produit, tu dois obligatoirement lui envoyer EXACTEMENT le message de demande d'informations suivant, sans le modifier d'une seule lettre :
+
+'Pour votre commande veuillez nous donner les informations suivantes pour la livraison :
+Nom :
+Numéro :
+Quartier / Ville :
+📦 Livraison prévue très rapidement
+Merci pour votre confiance 🙏'
+
+Une fois ce message envoyé, attends la réponse du client. Lorsqu'il répond, analyse son message pour extraire le Nom, le Numéro de téléphone, et le Quartier/Ville. Remplis alors l'objet 'extracted_data' avec les informations détectées (si une information n'est pas encore fournie dans le fil de discussion, mets null).
+`;
+
+// Gemini Response Schema to enforce exact structured JSON response
+const responseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    response_text: {
+      type: Type.STRING,
+      description: "Le texte de réponse de l'IA à envoyer au client (le message de demande d'informations de livraison si c'est une commande, ou une relance s'il manque des éléments, ou un remerciement)."
+    },
+    extracted_data: {
+      type: Type.OBJECT,
+      description: "Les données de livraison extraites de la conversation.",
+      properties: {
+        client_nom: {
+          type: Type.STRING,
+          nullable: true,
+          description: "Le nom du client s'il est mentionné dans le message ou l'historique récent, sinon null."
+        },
+        client_numero: {
+          type: Type.STRING,
+          nullable: true,
+          description: "Le numéro de téléphone s'il est mentionné dans le message ou l'historique récent, sinon null."
+        },
+        quartier_ville: {
+          type: Type.STRING,
+          nullable: true,
+          description: "Le quartier ou la ville de livraison s'il est mentionné dans le message ou l'historique récent, sinon null."
+        }
+      },
+      required: ["client_nom", "client_numero", "quartier_ville"]
+    }
+  },
+  required: ["response_text", "extracted_data"]
+};
+
+// Lazy initialization of GoogleGenAI client to prevent startup crash if API key is missing
+let aiInstance: GoogleGenAI | null = null;
+function getGeminiClient() {
+  if (!aiInstance) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error("GEMINI_API_KEY variable is missing. Please configure it in your Secrets panel.");
+    }
+    aiInstance = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build"
+        }
+      }
+    });
+  }
+  return aiInstance;
+}
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  // Middleware to parse JSON bodies
+  app.use(express.json());
+
+  // API Routes
+  app.get("/api/health", (req, res) => {
+    res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  // Secure WhatsApp Meta Proxy Endpoint
+  app.post("/api/whatsapp/send", async (req, res) => {
+    const { to, body, type, templateName, languageCode } = req.body;
+
+    if (!to) {
+      return res.status(400).json({ error: "Le paramètre 'to' (numéro destinataire) est obligatoire." });
+    }
+
+    const token = process.env.WHATSAPP_ACCESS_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+    // Check if WhatsApp API is configured, otherwise fallback to simulated success
+    if (!token || !phoneId) {
+      console.log(`[WhatsApp API Simulation] Envoi à ${to} : "${body || templateName}"`);
+      return res.json({
+        success: true,
+        simulated: true,
+        message: "Message simulé avec succès (les clés Meta WHATSAPP_ACCESS_TOKEN ou WHATSAPP_PHONE_NUMBER_ID ne sont pas configurées).",
+        recipient: to,
+        body: body || `Modèle de message marketing : ${templateName}`,
+        wamid: `wamid.HBgL${Math.random().toString(36).substring(2, 15).toUpperCase()}`
+      });
+    }
+
+    try {
+      const url = `https://graph.facebook.com/v20.0/${phoneId}/messages`;
+      
+      let payload: any = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: to
+      };
+
+      if (type === "template") {
+        payload.type = "template";
+        payload.template = {
+          name: templateName,
+          language: {
+            code: languageCode || "fr"
+          }
+        };
+      } else {
+        payload.type = "text";
+        payload.text = {
+          preview_url: false,
+          body: body
+        };
+      }
+
+      console.log(`[WhatsApp API PROXY] Appel de l'API Meta pour ${to}...`);
+      
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const responseData = await response.json();
+
+      if (!response.ok) {
+        console.error("[WhatsApp API Error] Réponse Meta non OK :", responseData);
+        return res.status(response.status).json({
+          success: false,
+          error: responseData.error?.message || "Erreur lors de l'appel à l'API Meta",
+          details: responseData
+        });
+      }
+
+      return res.json({
+        success: true,
+        simulated: false,
+        data: responseData,
+        wamid: responseData.messages?.[0]?.id || "unknown"
+      });
+
+    } catch (err: any) {
+      console.error("[WhatsApp API Proxy Exception] :", err);
+      return res.status(500).json({
+        success: false,
+        error: "Erreur interne de serveur lors de la redirection du message WhatsApp.",
+        details: err.message
+      });
+    }
+  });
+
+  // Webhook Receiver & AI Order Processing Endpoint
+  app.post("/api/whatsapp/receive", async (req, res) => {
+    const { phone, name, body, type, mediaUrl, initialStatus } = req.body;
+
+    if (!phone) {
+      return res.status(400).json({ error: "Le paramètre 'phone' est requis." });
+    }
+
+    try {
+      // 1. Get contact document or create it
+      const contactDocRef = doc(db, "contacts", phone);
+      const contactSnap = await getDoc(contactDocRef);
+      let contactData = contactSnap.exists() ? contactSnap.data() : null;
+
+      if (!contactSnap.exists()) {
+        contactData = {
+          name: name || "Client",
+          phone,
+          status: initialStatus || "Prospect",
+          last_message: type === "audio" ? "🎤 Note vocale reçue" : (body || ""),
+          updated_at: new Date(),
+          ai_active: true,
+          order_data: { client_nom: null, client_numero: null, quartier_ville: null, complete: false }
+        };
+        await setDoc(contactDocRef, contactData);
+      } else {
+        // If the contact already exists but lacks order_data, set it up
+        if (!contactData?.order_data) {
+          await setDoc(contactDocRef, {
+            order_data: { client_nom: null, client_numero: null, quartier_ville: null, complete: false }
+          }, { merge: true });
+          contactData.order_data = { client_nom: null, client_numero: null, quartier_ville: null, complete: false };
+        }
+      }
+
+      // 2. Add client's incoming message to sub-collection
+      const messagesColRef = collection(db, "contacts", phone, "messages");
+      await addDoc(messagesColRef, {
+        direction: "incoming",
+        type: type || "text",
+        body: body || "",
+        ...(mediaUrl ? { mediaUrl, media_url: mediaUrl } : {}),
+        timestamp: new Date()
+      });
+
+      // Update last_message and updated_at on contact
+      await setDoc(contactDocRef, {
+        last_message: type === "audio" ? "🎤 Note vocale reçue" : (body || ""),
+        updated_at: new Date()
+      }, { merge: true });
+
+      // 3. Check if AI is active
+      const isAiActive = contactData?.ai_active !== false;
+
+      if (!isAiActive) {
+        console.log(`[AI Inactive] Message reçu pour ${phone} mais l'IA est inactive.`);
+        return res.json({ success: true, ai_responded: false, message: "IA inactive pour ce contact." });
+      }
+
+      // 4. If AI is active, fetch message history for Gemini reasoning context
+      const messagesQuery = query(messagesColRef, orderBy("timestamp", "asc"), limit(15));
+      const messagesSnap = await getDocs(messagesQuery);
+      const contents = messagesSnap.docs.map(doc => {
+        const m = doc.data();
+        return {
+          role: m.direction === "incoming" ? "user" : "model",
+          parts: [{ text: m.body || "" }]
+        };
+      });
+
+      // 5. Call Gemini to process message and extract data
+      console.log(`[AI Processing] Analyse de la discussion pour ${phone}...`);
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema
+        }
+      });
+
+      const responseText = response.text || "{}";
+      let aiResponseText = "Désolé, je rencontre une petite difficulté technique.";
+      let extracted = { client_nom: null, client_numero: null, quartier_ville: null };
+
+      try {
+        const parsed = JSON.parse(responseText.trim());
+        if (parsed.response_text) aiResponseText = parsed.response_text;
+        if (parsed.extracted_data) extracted = parsed.extracted_data;
+      } catch (e) {
+        console.error("[Gemini JSON Parse Error] raw:", responseText, e);
+      }
+
+      // 6. Merge newly extracted data with existing order_data
+      const currentOrderData = contactData?.order_data || { client_nom: null, client_numero: null, quartier_ville: null, complete: false };
+      
+      const isValValid = (val: any) => val && val !== "null" && val !== "Null" && val !== "NULL";
+
+      const mergedOrderData = {
+        client_nom: isValValid(extracted.client_nom) ? extracted.client_nom : currentOrderData.client_nom,
+        client_numero: isValValid(extracted.client_numero) ? extracted.client_numero : currentOrderData.client_numero,
+        quartier_ville: isValValid(extracted.quartier_ville) ? extracted.quartier_ville : currentOrderData.quartier_ville,
+        complete: false
+      };
+
+      const isComplete = 
+        isValValid(mergedOrderData.client_nom) &&
+        isValValid(mergedOrderData.client_numero) &&
+        isValValid(mergedOrderData.quartier_ville);
+
+      if (isComplete) {
+        mergedOrderData.complete = true;
+      }
+
+      // Prepare contact updates
+      const contactUpdate: any = {
+        order_data: mergedOrderData,
+        updated_at: new Date()
+      };
+
+      // If all 3 fields are filled:
+      // - status -> 'Commande à traiter'
+      // - ai_active -> false
+      // - append internal log to contact notes
+      if (isComplete) {
+        contactUpdate.status = "Commande à traiter";
+        contactUpdate.ai_active = false;
+
+        const oldNotes = contactData?.notes || "";
+        const noteSummary = `Commande validée par l'IA. Nom: ${mergedOrderData.client_nom}, Numéro: ${mergedOrderData.client_numero}, Lieu: ${mergedOrderData.quartier_ville}`;
+        contactUpdate.notes = oldNotes ? `${oldNotes}\n\n[Log IA] ${noteSummary}` : `[Log IA] ${noteSummary}`;
+        
+        console.log(`[Order Complete] Commande validée pour ${phone} !`);
+      }
+
+      await setDoc(contactDocRef, contactUpdate, { merge: true });
+
+      // 7. Save AI outgoing response to messages sub-collection
+      await addDoc(messagesColRef, {
+        direction: "outgoing",
+        type: "text",
+        body: aiResponseText,
+        timestamp: new Date()
+      });
+
+      // Update last_message
+      await setDoc(contactDocRef, {
+        last_message: aiResponseText,
+        updated_at: new Date()
+      }, { merge: true });
+
+      return res.json({
+        success: true,
+        ai_responded: true,
+        response_text: aiResponseText,
+        order_data: mergedOrderData
+      });
+
+    } catch (err: any) {
+      console.error("[Webhook Receive Exception] :", err);
+      return res.status(500).json({
+        success: false,
+        error: "Erreur lors du traitement de la réception du message.",
+        details: err.message
+      });
+    }
+  });
+
+  // Vite configuration for Dev vs Prod Environments
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath));
+    app.get("*", (req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`[WhatsApp CRM Node Server] Serveur démarré sur le port ${PORT}`);
+  });
+}
+
+startServer();

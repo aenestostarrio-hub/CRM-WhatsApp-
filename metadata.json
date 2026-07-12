@@ -1,0 +1,6 @@
+{
+  "name": "WhatsApp CRM",
+  "description": "Un CRM WhatsApp Business moderne et temps réel pour gérer vos prospects, vos paniers abandonnés et vos clients VIP avec intégration Firebase Firestore et API Cloud de Meta.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
