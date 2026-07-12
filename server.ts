@@ -9,9 +9,22 @@ import firebaseConfig from "./firebase-applet-config.json";
 
 dotenv.config();
 
+// Support overriding Firebase config with environment variables for custom production (e.g. Railway)
+const finalFirebaseConfig = {
+  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey,
+  authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain,
+  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
+  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId,
+  appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || firebaseConfig.appId,
+  firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || firebaseConfig.firestoreDatabaseId,
+};
+
 // Initialize Firebase client on the server side
-const firebaseApp = initializeApp(firebaseConfig);
-const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+const firebaseApp = initializeApp(finalFirebaseConfig);
+const db = finalFirebaseConfig.firestoreDatabaseId 
+  ? getFirestore(firebaseApp, finalFirebaseConfig.firestoreDatabaseId)
+  : getFirestore(firebaseApp);
 
 // Business Knowledge Base for the AI Assistant
 const KNOWLEDGE_BASE = {
@@ -104,7 +117,7 @@ function getGeminiClient() {
 
 async function startServer() {
   const app = express();
-  const PORT = process.env.PORT || 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   // Middleware to parse JSON bodies
   app.use(express.json());
