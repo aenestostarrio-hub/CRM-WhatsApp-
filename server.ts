@@ -1,6 +1,7 @@
 import express from "express";
 import path from "path";
 import dotenv from "dotenv";
+import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import { initializeApp } from "firebase/app";
@@ -20,11 +21,53 @@ const finalFirebaseConfig = {
   firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || firebaseConfig.firestoreDatabaseId,
 };
 
-// Initialize Firebase client on the server side
-const firebaseApp = initializeApp(finalFirebaseConfig);
-const db = finalFirebaseConfig.firestoreDatabaseId 
-  ? getFirestore(firebaseApp, finalFirebaseConfig.firestoreDatabaseId)
-  : getFirestore(firebaseApp);
+// Initialize Firebase client on the server side lazily using a Proxy to prevent server startup crash if config is incorrect/empty
+let _db: any = null;
+let dbInitializationError: any = null;
+
+function initDb() {
+  if (_db) return _db;
+  if (dbInitializationError) throw dbInitializationError;
+  try {
+    if (!finalFirebaseConfig.apiKey || finalFirebaseConfig.apiKey === "") {
+      throw new Error("La clé d'API Firebase (apiKey) est manquante ou vide. Veuillez vérifier vos variables d'environnement.");
+    }
+    const firebaseApp = initializeApp(finalFirebaseConfig);
+    _db = finalFirebaseConfig.firestoreDatabaseId 
+      ? getFirestore(firebaseApp, finalFirebaseConfig.firestoreDatabaseId)
+      : getFirestore(firebaseApp);
+    console.log("[Firebase] Initialisé avec succès sur le serveur.");
+    return _db;
+  } catch (err: any) {
+    dbInitializationError = err;
+    console.error("[Firebase Initialization Failure]:", err);
+    throw err;
+  }
+}
+
+// Create a robust Proxy for db to make it fully transparent to Firestore SDK functions
+const db: any = new Proxy({} as any, {
+  get(target, prop) {
+    const activeDb = initDb();
+    const value = Reflect.get(activeDb, prop);
+    if (typeof value === "function") {
+      return value.bind(activeDb);
+    }
+    return value;
+  },
+  set(target, prop, value) {
+    const activeDb = initDb();
+    return Reflect.set(activeDb, prop, value);
+  },
+  getPrototypeOf(target) {
+    const activeDb = initDb();
+    return Reflect.getPrototypeOf(activeDb);
+  },
+  has(target, prop) {
+    const activeDb = initDb();
+    return Reflect.has(activeDb, prop);
+  }
+});
 
 // Business Knowledge Base for the AI Assistant
 const KNOWLEDGE_BASE = {
@@ -386,7 +429,8 @@ async function startServer() {
   });
 
   // Vite configuration for Dev vs Prod Environments
-  if (process.env.NODE_ENV !== "production") {
+  const isProd = process.env.NODE_ENV === "production" || fs.existsSync(path.join(process.cwd(), "dist/index.html"));
+  if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
