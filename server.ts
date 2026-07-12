@@ -160,7 +160,12 @@ function getGeminiClient() {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT || 3000);
+  
+  // In AI Studio development, we must ALWAYS listen on port 3000 and run Vite middleware.
+  // We are in production if NODE_ENV is "production" or we are running the compiled CJS bundle (e.g. from server.cjs or inside dist).
+  const isProd = process.env.NODE_ENV === "production" || 
+                 (typeof __filename !== "undefined" && (__filename.endsWith(".cjs") || __filename.includes("dist")));
+  const PORT = isProd ? Number(process.env.PORT || 3000) : 3000;
 
   // Middleware to parse JSON bodies
   app.use(express.json());
@@ -429,7 +434,6 @@ async function startServer() {
   });
 
   // Vite configuration for Dev vs Prod Environments
-  const isProd = process.env.NODE_ENV === "production";
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
