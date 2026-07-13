@@ -268,12 +268,88 @@ async function startServer() {
     }
   });
 
-  // Webhook Receiver & AI Order Processing Endpoint
-  app.post("/api/whatsapp/receive", async (req, res) => {
-    const { phone, name, body, type, mediaUrl, initialStatus } = req.body;
+  // Helper functions for Webhook to avoid duplication and support multiple route paths
+  const handleWhatsappVerification = (req: any, res: any) => {
+    const mode = req.query["hub.mode"];
+    const token = req.query["hub.verify_token"];
+    const challenge = req.query["hub.challenge"];
+
+    // Default verify token if not configured in process.env
+    const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN || "bio_elegance_crm_verify_token_2026";
+
+    if (mode === "subscribe" && token === verifyToken) {
+      console.log(`[Webhook Verification] Succès de la vérification du webhook WhatsApp par Meta sur la route: ${req.path}`);
+      res.setHeader("Content-Type", "text/plain");
+      // Convert challenge to String to prevent Express 4 from interpreting numbers as status codes
+      return res.status(200).send(challenge ? String(challenge) : "");
+    } else {
+      console.warn(`[Webhook Verification Failed] Route: ${req.path}, Reçu: ${token}, Attendu: ${verifyToken}`);
+      return res.sendStatus(403);
+    }
+  };
+
+  // Webhook Verification Endpoint for Meta WhatsApp Cloud API (Supports multiple typical routes)
+  app.get(["/api/whatsapp/receive", "/api/whatsapp/webhook", "/webhook"], handleWhatsappVerification);
+
+  // Webhook Receiver & AI Order Processing Endpoint (Handles both Simulator and real Meta WhatsApp Webhook payloads)
+  // Supports multiple typical routes: /api/whatsapp/receive, /api/whatsapp/webhook, /webhook
+  app.post(["/api/whatsapp/receive", "/api/whatsapp/webhook", "/webhook"], async (req, res) => {
+    // Check if it's a real WhatsApp webhook payload from Meta
+    const isRealMeta = req.body && req.body.object === "whatsapp_business_account";
+    
+    let phone = req.body.phone;
+    let name = req.body.name;
+    let body = req.body.body;
+    let type = req.body.type || "text";
+    let mediaUrl = req.body.mediaUrl;
+    let initialStatus = req.body.initialStatus;
+
+    if (isRealMeta) {
+      try {
+        const entry = req.body.entry?.[0];
+        const change = entry?.changes?.[0];
+        const value = change?.value;
+        const msg = value?.messages?.[0];
+        const contact = value?.contacts?.[0];
+
+        if (!msg) {
+          // If there is no message, it might be a status update (sent, delivered, read), which we return 200 for
+          console.log("[Meta Webhook] Notification de statut ou autre mise à jour sans message.");
+          return res.sendStatus(200);
+        }
+
+        phone = msg.from; // Real customer phone number (e.g. 229XXXXXXXX)
+        name = contact?.profile?.name || "Client WhatsApp";
+        type = msg.type || "text";
+        body = "";
+
+        if (type === "text") {
+          body = msg.text?.body || "";
+        } else if (type === "interactive") {
+          const interactiveType = msg.interactive?.type;
+          if (interactiveType === "button_reply") {
+            body = msg.interactive?.button_reply?.title || "";
+          } else if (interactiveType === "list_reply") {
+            body = msg.interactive?.list_reply?.title || "";
+          }
+        } else if (type === "button") {
+          body = msg.button?.text || "";
+        } else if (type === "audio") {
+          body = "🎤 Note vocale reçue";
+          // Meta media url download requires additional steps, we log as text
+        } else {
+          body = `[Message de type: ${type}]`;
+        }
+        
+        console.log(`[Meta Webhook] Message reçu de ${phone} (${name}): "${body}"`);
+      } catch (err) {
+        console.error("[Meta Webhook Parse Error] :", err);
+        return res.status(400).json({ error: "Format de webhook Meta invalide ou corrompu." });
+      }
+    }
 
     if (!phone) {
-      return res.status(400).json({ error: "Le paramètre 'phone' est requis." });
+      return res.status(400).json({ error: "Le paramètre 'phone' (ou expéditeur Meta) est requis." });
     }
 
     try {
@@ -420,6 +496,43 @@ async function startServer() {
         last_message: aiResponseText,
         updated_at: new Date()
       }, { merge: true });
+
+      // If this is a real Meta webhook message, automatically send the AI reply back to the real WhatsApp number
+      if (isRealMeta && aiResponseText) {
+        const token = process.env.WHATSAPP_ACCESS_TOKEN;
+        const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+        if (token && phoneId) {
+          try {
+            const url = `https://graph.facebook.com/v20.0/${phoneId}/messages`;
+            const payload = {
+              messaging_product: "whatsapp",
+              recipient_type: "individual",
+              to: phone,
+              type: "text",
+              text: { preview_url: false, body: aiResponseText }
+            };
+            console.log(`[Auto-Reply Webhook] Envoi automatique de la réponse de l'IA à ${phone}...`);
+            const metaRes = await fetch(url, {
+              method: "POST",
+              headers: {
+                "Authorization": `Bearer ${token}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify(payload)
+            });
+            const metaResData = await metaRes.json();
+            if (!metaRes.ok) {
+              console.error("[Auto-Reply Webhook Error] Réponse Meta non OK :", metaResData);
+            } else {
+              console.log("[Auto-Reply Webhook Success] Réponse de l'IA envoyée avec succès.");
+            }
+          } catch (metaErr) {
+            console.error("[Auto-Reply Webhook Exception] :", metaErr);
+          }
+        } else {
+          console.log("[Auto-Reply Webhook] Les clés WHATSAPP_ACCESS_TOKEN ou WHATSAPP_PHONE_NUMBER_ID ne sont pas configurées, envoi automatique ignoré.");
+        }
+      }
 
       return res.json({
         success: true,
