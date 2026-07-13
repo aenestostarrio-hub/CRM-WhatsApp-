@@ -61,7 +61,7 @@ service cloud.firestore {
     // Contacts collection rules
     match /contacts/{phone} {
       // Allow individual read with ID check, list without ID check to prevent listing error
-      allow get: if isSignedIn() && isValidId(phone);
+      allow get: if isValidId(phone);
       allow list: if isSignedIn();
       
       // Creating a contact requires valid data (can be written by authenticated user or server-side webhook)
@@ -75,8 +75,8 @@ service cloud.firestore {
 
       // Subcollection 'messages' rules
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(phone) && isValidId(messageId);
-        allow list: if isSignedIn() && isValidId(phone);
+        allow get: if isValidId(phone) && isValidId(messageId);
+        allow list: if isValidId(phone);
         
         allow create: if isValidId(phone) && isValidId(messageId) 
                          && (isSignedIn() || isValidMessage(incoming()));
