@@ -15,12 +15,23 @@ const firebaseConfig = {
 };
 
 // Initialize Firebase
-const app = initializeApp(firebaseConfig);
+let app = initializeApp(firebaseConfig);
 
 // CRITICAL: The app will break without the firestoreDatabaseId specified as the second parameter if using a custom named database
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined);
-export const auth = getAuth(app);
+export let db = getFirestore(app, firebaseConfig.firestoreDatabaseId || undefined);
+export let auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export function updateFirebaseConfig(newConfig: any) {
+  try {
+    app = initializeApp(newConfig);
+    db = getFirestore(app, newConfig.firestoreDatabaseId || undefined);
+    auth = getAuth(app);
+    console.log("[Firebase client] Dynamically updated config for projectId:", newConfig.projectId);
+  } catch (error) {
+    console.error("[Firebase client] Error updating config dynamically:", error);
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

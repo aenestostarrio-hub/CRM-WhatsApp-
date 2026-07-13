@@ -20,7 +20,8 @@ import {
   signInWithPopup,
   signOut,
   handleFirestoreError,
-  OperationType
+  OperationType,
+  updateFirebaseConfig
 } from "./lib/firebase";
 import { Contact, Message, ContactStatus } from "./types";
 import { initializeDemoData } from "./lib/mockData";
@@ -39,6 +40,8 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dbConnected, setDbConnected] = useState<boolean | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [configLoaded, setConfigLoaded] = useState(false);
 
   // App States
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -57,8 +60,28 @@ export default function App() {
   // Check if WhatsApp Meta credentials are set in process.env / backend (we can detect via API response status or env mock check)
   const [isMetaConfigured, setIsMetaConfigured] = useState(false);
 
+  // 0. Load dynamic Firebase configuration from the backend on startup
+  useEffect(() => {
+    async function loadDynamicConfig() {
+      try {
+        const res = await fetch("/api/firebase-config");
+        if (res.ok) {
+          const config = await res.json();
+          updateFirebaseConfig(config);
+        }
+      } catch (err) {
+        console.error("Failed to load Firebase config from backend:", err);
+      } finally {
+        setConfigLoaded(true);
+      }
+    }
+    loadDynamicConfig();
+  }, []);
+
   // 1. Monitor Authentication State
   useEffect(() => {
+    if (!configLoaded) return;
+    
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthLoading(false);
@@ -69,7 +92,7 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [configLoaded]);
 
   // 2. Validate Connection to Firestore (Skill check requirement)
   const testFirebaseConnection = async () => {
@@ -93,7 +116,7 @@ export default function App() {
 
   // 3. Real-time lists listener for contacts (onSnapshot)
   useEffect(() => {
-    if (!currentUser) return;
+    if (!configLoaded || !currentUser) return;
 
     const contactsQuery = query(collection(db, "contacts"), orderBy("updated_at", "desc"));
     
@@ -120,11 +143,11 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [currentUser, selectedPhone]);
+  }, [configLoaded, currentUser, selectedPhone]);
 
   // 4. Real-time message list listener for active contact (onSnapshot)
   useEffect(() => {
-    if (!currentUser || !selectedPhone) {
+    if (!configLoaded || !currentUser || !selectedPhone) {
       setMessages([]);
       return;
     }
@@ -149,14 +172,24 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [currentUser, selectedPhone]);
+  }, [configLoaded, currentUser, selectedPhone]);
 
   // 5. Auth handlers
   const handleGoogleSignIn = async () => {
     try {
+      setAuthError(null);
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Erreur de connexion Google Sign-In :", err);
+      let errorMsg = err?.message || String(err);
+      if (err?.code === "auth/popup-blocked") {
+        errorMsg = "Le popup de connexion a été bloqué par votre navigateur. Veuillez autoriser les fenêtres contextuelles pour ce site.";
+      } else if (err?.code === "auth/unauthorized-domain") {
+        errorMsg = "Ce domaine n'est pas autorisé pour l'authentification Firebase. Vous devez ajouter votre domaine Railway dans les paramètres de la console Firebase Auth.";
+      } else if (err?.code === "auth/cancelled-popup-request") {
+        errorMsg = "La connexion a été annulée car le popup a été fermé.";
+      }
+      setAuthError(errorMsg);
     }
   };
 
@@ -424,6 +457,27 @@ export default function App() {
               Ce CRM utilise Google Firestore de façon sécurisée. Connectez-vous avec votre compte Google pour accéder à votre espace de travail.
             </p>
           </div>
+
+          {authError && (
+            <div className="p-4 bg-rose-50 text-rose-800 text-xs rounded-xl border border-rose-200 text-left space-y-2">
+              <div className="flex items-center space-x-2 font-bold text-rose-900">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>Erreur d'authentification</span>
+              </div>
+              <p className="font-mono leading-relaxed bg-white/50 p-2 rounded border border-rose-100 break-words max-h-24 overflow-y-auto">
+                {authError}
+              </p>
+              <div className="text-gray-600 font-sans leading-relaxed space-y-1 mt-2 text-[11px]">
+                <p className="font-bold text-gray-750">💡 Solutions rapides :</p>
+                <ul className="list-disc pl-3.5 space-y-1">
+                  <li>Sur mobile, assurez-vous de ne pas bloquer les popups.</li>
+                  <li>
+                    Si vous utilisez un domaine personnalisé (ex: Railway), configurez votre propre projet Firebase et ajoutez votre domaine aux <strong>"Domaines autorisés"</strong> dans la console Firebase.
+                  </li>
+                </ul>
+              </div>
+            </div>
+          )}
 
           <button
             onClick={handleGoogleSignIn}

@@ -175,6 +175,11 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
+  // Get dynamic Firebase config based on server-side environment variables
+  app.get("/api/firebase-config", (req, res) => {
+    res.json(finalFirebaseConfig);
+  });
+
   // Secure WhatsApp Meta Proxy Endpoint
   app.post("/api/whatsapp/send", async (req, res) => {
     const { to, body, type, templateName, languageCode } = req.body;
