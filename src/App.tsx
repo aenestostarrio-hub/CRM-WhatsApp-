@@ -389,13 +389,20 @@ export default function App() {
         body: JSON.stringify({ phone, name, body, type, mediaUrl, initialStatus })
       });
       if (!response.ok) {
-        throw new Error("Erreur serveur lors de la réception du message simulé.");
+        let serverErrorMsg = "Erreur serveur lors de la réception du message simulé.";
+        try {
+          const errData = await response.json();
+          if (errData.error) {
+            serverErrorMsg = `${errData.error} ${errData.details ? `(${errData.details})` : ""}`;
+          }
+        } catch (_) {}
+        throw new Error(serverErrorMsg);
       }
       setSelectedPhone(phone);
       setMobileView("chat");
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      alert("Erreur de simulation : " + error);
+      alert("Erreur de simulation : " + error.message);
     }
   };
 
