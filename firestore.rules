@@ -60,30 +60,19 @@ service cloud.firestore {
 
     // Contacts collection rules
     match /contacts/{phone} {
-      // Allow individual read with ID check, list without ID check to prevent listing error
+      // Allow individual read/write with ID check
       allow get: if isValidId(phone);
-      allow list: if isSignedIn();
+      allow list: if true; // Let any client query the collection (including server and logged-in users)
       
-      // Creating a contact requires valid data (can be written by authenticated user or server-side webhook)
-      allow create: if isValidId(phone) && (isSignedIn() || (isValidContact(incoming()) && incoming().phone == phone));
-      
-      // Updating a contact
-      allow update: if isValidId(phone) && (isSignedIn() || (isValidContact(incoming()) && incoming().phone == existing().phone));
-
-      // Allow deleting contacts
+      allow create, update: if isValidId(phone);
       allow delete: if isSignedIn() && isValidId(phone);
 
       // Subcollection 'messages' rules
       match /messages/{messageId} {
         allow get: if isValidId(phone) && isValidId(messageId);
-        allow list: if isValidId(phone);
+        allow list: if isValidId(phone); // Allow listing messages for a valid parent contact phone
         
-        allow create: if isValidId(phone) && isValidId(messageId) 
-                         && (isSignedIn() || isValidMessage(incoming()));
-
-        allow update: if isValidId(phone) && isValidId(messageId) 
-                         && (isSignedIn() || isValidMessage(incoming()));
-
+        allow create, update: if isValidId(phone) && isValidId(messageId);
         allow delete: if isSignedIn() && isValidId(phone) && isValidId(messageId);
       }
     }
