@@ -161,11 +161,12 @@ function getGeminiClient() {
 async function startServer() {
   const app = express();
   
-  // In AI Studio development, we must ALWAYS listen on port 3000 and run Vite middleware.
-  // We are in production if NODE_ENV is "production" or we are running the compiled CJS bundle (e.g. from server.cjs or inside dist).
+  // In AI Studio development, we must listen on port 3000.
+  // On hosting providers like Railway, we must listen on the dynamically assigned port from process.env.PORT.
+  const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
+  
   const isProd = process.env.NODE_ENV === "production" || 
                  (typeof __filename !== "undefined" && (__filename.endsWith(".cjs") || __filename.includes("dist")));
-  const PORT = isProd ? Number(process.env.PORT || 3000) : 3000;
 
   // Middleware to parse JSON bodies
   app.use(express.json());
@@ -270,21 +271,29 @@ async function startServer() {
 
   // Helper functions for Webhook to avoid duplication and support multiple route paths
   const handleWhatsappVerification = (req: any, res: any) => {
-    const mode = req.query["hub.mode"];
-    const token = req.query["hub.verify_token"];
-    const challenge = req.query["hub.challenge"];
+    try {
+      const mode = req.query["hub.mode"];
+      const token = req.query["hub.verify_token"];
+      const challenge = req.query["hub.challenge"];
 
-    // Default verify token if not configured in process.env
-    const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN || "bio_elegance_crm_verify_token_2026";
+      // Default verify token if not configured in process.env (trimmed to handle trailing spaces or newlines)
+      const verifyToken = (process.env.WHATSAPP_VERIFY_TOKEN || "bio_elegance_crm_verify_token_2026").trim();
+      const cleanToken = token ? String(token).trim() : "";
 
-    if (mode === "subscribe" && token === verifyToken) {
-      console.log(`[Webhook Verification] Succès de la vérification du webhook WhatsApp par Meta sur la route: ${req.path}`);
-      res.setHeader("Content-Type", "text/plain");
-      // Convert challenge to String to prevent Express 4 from interpreting numbers as status codes
-      return res.status(200).send(challenge ? String(challenge) : "");
-    } else {
-      console.warn(`[Webhook Verification Failed] Route: ${req.path}, Reçu: ${token}, Attendu: ${verifyToken}`);
-      return res.sendStatus(403);
+      console.log(`[Webhook Verification Attempt] Route: ${req.path}, Mode: ${mode}, Token reçu: "${cleanToken}", Token attendu: "${verifyToken}"`);
+
+      if (mode === "subscribe" && cleanToken === verifyToken) {
+        console.log(`[Webhook Verification Success] Route: ${req.path}, Challenge renvoyé: ${challenge}`);
+        res.setHeader("Content-Type", "text/plain");
+        // Convert challenge to String to prevent Express 4 from interpreting numbers as status codes
+        return res.status(200).send(challenge ? String(challenge) : "");
+      } else {
+        console.warn(`[Webhook Verification Failed] Route: ${req.path}, Reçu: "${cleanToken}", Attendu: "${verifyToken}"`);
+        return res.sendStatus(403);
+      }
+    } catch (err: any) {
+      console.error("[Webhook Verification Error Exception] :", err);
+      return res.status(500).send("Erreur de validation interne.");
     }
   };
 
